@@ -42,11 +42,11 @@ controller_server:
     goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
       stateful: true
-      # 2026-11-16 收紧到点精度（原 0.4m/2π）：位置 0.25m，朝向恢复到 0.3rad
-      # （≈17°）。goto_node 现在用"机器人->目标"方位角作目标朝向，正常进近
-      # 时几乎不用原地补转；转速已恢复到 0.8rad/s，补转也能在限时内完成。
-      xy_goal_tolerance: 0.25
-      yaw_goal_tolerance: 0.3
+      # 2026-11-27 到点不对准朝向、位置 0.5m 即算到达：yaw 容差放开到 2π。
+      # 原因：最后原地补转要求固件有效转速下限(0.25rad/s)，DWB 常输出低于
+      # 下限的补转指令被狗忽略 -> 卡在"离目标约半米不动"。
+      xy_goal_tolerance: 0.5
+      yaw_goal_tolerance: 6.283
     controller_plugins: ["FollowPath"]
     FollowPath:
       plugin: "dwb_core::DWBLocalPlanner"
@@ -80,7 +80,7 @@ controller_server:
       linear_granularity: 0.05
       angular_granularity: 0.025
       transform_tolerance: 0.5
-      xy_goal_tolerance: 0.25    # 与 goal_checker 同步收紧（原 0.4）
+      xy_goal_tolerance: 0.5     # 与 goal_checker 同步（2026-11-27 放宽到 0.5）
       # 须低于 max_vel_x，否则前进中会被当作"已停"，RotateToGoal 提前介入
       trans_stopped_velocity: 0.15
       short_circuit_trajectory_evaluation: true
@@ -89,7 +89,9 @@ controller_server:
       # static_layer 后有静态障碍数据，DWB 需要障碍 critic 来避开墙壁。
       # 不加 ObstacleFootprint 时所有轨迹的障碍代价=0，路径跟踪方向感不足
       # 可能导致零速度输出（"不会走"的根因之一）。
-      critics: ["RotateToGoal", "PathAlign", "GoalAlign", "PathDist", "GoalDist", "ObstacleFootprint", "Oscillation"]
+      # 2026-11-27 去掉 RotateToGoal：到点不再对准朝向（goal_checker yaw=2π），
+      # 该 critic 只在最后补转阶段介入，留着会驱动低于固件转速下限的补转指令。
+      critics: ["PathAlign", "GoalAlign", "PathDist", "GoalDist", "ObstacleFootprint", "Oscillation"]
       PathAlign.scale: 32.0
       PathAlign.forward_point_distance: 0.1
       GoalAlign.scale: 24.0
@@ -101,9 +103,6 @@ controller_server:
       # 消除左右摇摆（左/右轨迹得分接近时每帧来回切换的典型问题）
       Oscillation.scale: 1.0
       Oscillation.x_only: false
-      RotateToGoal.scale: 32.0
-      RotateToGoal.slowing_factor: 5.0
-      RotateToGoal.lookahead_time: -1.0
 
 planner_server:
   ros__parameters:
@@ -205,12 +204,41 @@ global_costmap:
       # 取整到 0.39。全局若仍按 0.35 规划，局部按真实轮廓查碰撞时会判为贴障
       # （贴边走抖动/出界）。窄口仍由局部 DWB 按真实体型收窄。
       robot_radius: 0.39
-      plugins: ["static_layer", "inflation_layer"]
+      # footprint 与局部一致（footprint_clearing_enabled 需要真实轮廓）
+      footprint: "[[0.35, 0.16], [0.35, -0.16], [-0.35, -0.16], [-0.35, 0.16]]"
+      # 2026-11-26 加回全局实时障碍层（按用户要求保留此功能）：动态障碍
+      # 进全局图，NavFn 规划的绿线直接绕开，不再从人身上穿过去。
+      # 局部层参数同源。
+      # 2026-11-26 修"10m 圆弧"：Mid360 静态 TF 残余俯仰误差使远处地面点爬进
+      # 高度带（~10m 起），在 12m 量程下被全局层标成以机器人为圆心的假障碍
+      # 弧。obstacle_max_range 降到 8.0 直接丢弃 >8m 的标记点（不钳位），
+      # 弧线整圈消失；raytrace 保持 12m，清除射线照常扫穿外圈不留残影。
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: true
-      # 2026-11-18 去掉全局实时避障：全局只用预建静态地图 + 膨胀。
-      # obstacle_layer（雷达实时标记）从插件列表移除，让规划完全基于静态墙。
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        # 2026-11-26 修"狗不走"：全局障碍层把狗脚下（腿/自身回波）也标成
+        # 致命格，NavFn 从致命起点出发直接拒绝规划（实测狗位置 cost=253）。
+        # footprint_clearing 按机器人轮廓清掉脚下标记，起点永不为致命。
+        # 已在上方补全局 footprint（与局部一致）。
+        footprint_clearing_enabled: true
+        observation_sources: scan
+        scan:
+          topic: /scan
+          sensor_frame: base_link_level
+          data_type: "LaserScan"
+          min_obstacle_height: -0.15
+          max_obstacle_height: 0.35
+          marking: true
+          clearing: true
+          raytrace_max_range: 12.0
+          raytrace_min_range: 0.0
+          obstacle_max_range: 8.0   # 伪地面回波在 ~10m+，8m 截断后不标记（见上方注释）
+          obstacle_min_range: 0.55
+          inf_is_valid: true
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 3.0

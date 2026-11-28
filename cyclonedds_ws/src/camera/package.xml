@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>camera</name>
+  <version>0.0.1</version>
+  <description>Go2 前置相机：笔记本本地经 DDS 视频服务取 1080p JPEG，回车截图</description>
+  <maintainer email="soyo@todo.todo">soyo</maintainer>
+  <license>Apache-2.0</license>
+
+  <depend>rclpy</depend>
+  <depend>unitree_api</depend>
+  <depend>sensor_msgs</depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

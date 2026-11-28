@@ -2,10 +2,10 @@
 """语义导航：中文指令 -> 地图坐标 -> nav2 自动规划+避障。
 
 两种输入方式：
-1. 终端直跑（ros2 run，stdin 是终端）时直接打字：去前门 / 去后门 / 去电视机前 / 停止
+1. 终端直跑（ros2 run，stdin 是终端）时直接打字：去前门 / 去后门 / 去窗户 / 停止
 2. 话题 /goto_cmd (std_msgs/String)，launch 方式下 stdin 不通时用：
    ros2 topic pub --once /goto_cmd std_msgs/msg/String "{data: 去前门}"
-   前门 -> (-3.61, -2.52)，后门 -> (-6.81, 3.69)，电视机前 -> (-4.88, 4.25)
+   前门 -> (-3.61, -2.52)，后门 -> (-6.81, 3.69)，窗户 -> (2.74, 1.93)
    （RViz Publish Point 实点标定）
    停止/停/stop -> 取消当前导航任务（cmd_vel_sport_bridge 看门狗自动停车）
 
@@ -37,12 +37,12 @@ class GotoNode(Node):
         super().__init__('goto_node')
         self.declare_parameter('front_door', [-3.61, -2.52])  # RViz 实点标定
         self.declare_parameter('back_door', [-6.81, 3.69])    # RViz 实点标定
-        self.declare_parameter('tv', [-4.88, 4.25])           # RViz 实点标定
+        self.declare_parameter('window', [2.74, 1.93])        # RViz Publish Point 实点标定
 
         self.goals = {
             'front': tuple(self.get_parameter('front_door').value),
             'back': tuple(self.get_parameter('back_door').value),
-            'tv': tuple(self.get_parameter('tv').value),
+            'window': tuple(self.get_parameter('window').value),
         }
         self.goal_handle = None
         self.goal_label = None
@@ -58,12 +58,12 @@ class GotoNode(Node):
         if self.interactive:
             threading.Thread(target=self.input_loop, daemon=True).start()
         self.get_logger().info(
-            ('就绪，直接输入：去前门/去后门/去电视机前/停止'
+            ('就绪，直接输入：去前门/去后门/去窗户/停止'
              if self.interactive else
              '就绪。发指令：ros2 topic pub --once /goto_cmd '
              'std_msgs/msg/String "{data: 去前门}"')
-            + '  [前门(%.1f,%.1f) 后门(%.1f,%.1f) 电视(%.1f,%.1f)]'
-            % (self.goals['front'] + self.goals['back'] + self.goals['tv']))
+            + '  [前门(%.1f,%.1f) 后门(%.1f,%.1f) 窗户(%.1f,%.1f)]'
+            % (self.goals['front'] + self.goals['back'] + self.goals['window']))
 
     # ---------- 指令解析 -> nav2 目标 ----------
     def handle_cmd(self, cmd):
@@ -76,10 +76,10 @@ class GotoNode(Node):
             self.set_goal('front', '前门')
         elif '后门' in cmd:
             self.set_goal('back', '后门')
-        elif '电视' in cmd:
-            self.set_goal('tv', '电视机前')
+        elif '窗' in cmd:
+            self.set_goal('window', '窗户')
         else:
-            self.get_logger().warn('无法理解：%s（支持：去前门/去后门/去电视机前/停止）' % cmd)
+            self.get_logger().warn('无法理解：%s（支持：去前门/去后门/去窗户/停止）' % cmd)
 
     def cmd_cb(self, msg: String):
         self.handle_cmd(msg.data)
@@ -110,12 +110,9 @@ class GotoNode(Node):
         seq = self.goal_seq
         self.goal_label = label
         self.goal_handle = None
-        future = self.client.send_goal_async(
-            goal, feedback_callback=lambda fb: self.fb_cb(fb, seq, label))
+        future = self.client.send_goal_async(goal)
         future.add_done_callback(lambda f: self.goal_resp_cb(f, seq, label))
-        self.get_logger().info(
-            '导航至 %s：目标 (%.2f, %.2f) 朝向 %.0f°'
-            % (label, x, y, math.degrees(yaw)))
+        self.get_logger().info('导航至 %s：目标 (%.2f, %.2f)' % (label, x, y))
 
     def goal_yaw(self, x, y):
         """目标朝向取"机器人->目标"方位角，到达后无需无谓地原地转身；
@@ -145,14 +142,6 @@ class GotoNode(Node):
         self.goal_handle = handle
         handle.get_result_async().add_done_callback(
             lambda f: self.result_cb(f, seq, label))
-
-    def fb_cb(self, feedback, seq, label):
-        if seq != self.goal_seq:
-            return
-        self.get_logger().info(
-            '%s：剩余 %.2f m'
-            % (label, feedback.feedback.distance_remaining),
-            throttle_duration_sec=1.0)
 
     def result_cb(self, future, seq, label):
         if seq != self.goal_seq:      # 取消/被抢占后的迟到结果

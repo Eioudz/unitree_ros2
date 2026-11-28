@@ -30,7 +30,7 @@ Go2 导航启动文件：定位（AMCL）+ costmap 组件（全局/局部代价�
     /plan 显示全局路径，局部避障由 DWB 实时调整；堵死时触发 spin recovery
     语义指令应用层（另行 ros2 run，与本 launch 的 RViz 2D Goal Pose 不要
     同时触发）：
-        ros2 run nav goto_node     # 去前门 / 去后门 / 去电视机前 / 停止
+        ros2 run nav goto_node     # 去前门 / 去后门 / 去窗户 / 停止
 
 验证：
     ros2 topic hz /local_costmap/costmap      # ~1Hz（publish_frequency）

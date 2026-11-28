@@ -24,7 +24,7 @@ ros2 launch nav navigation.launch.py use_rviz:=false    # 无 RViz
 ros2 launch nav navigation.launch.py map:=/home/soyo/maps/xxx.yaml
 
 # 终端 C（可选）：语义指令
-ros2 run nav goto_node        # 终端直跑时可直接打字：去前门/去后门/去电视机前/停止
+ros2 run nav goto_node        # 终端直跑时可直接打字：去前门/去后门/去窗户/停止
 ros2 topic pub --once /goto_cmd std_msgs/msg/String "{data: 去前门}"
 ```
 
@@ -227,7 +227,7 @@ DWB `min_vel_x: 0.0` + 本节点 `min_vx: 0.0` + `behavior_plugins` 无 `backup`
 |---|---|
 | `front_door` | `[-3.61, -2.52]` |
 | `back_door` | `[-6.81, 3.69]` |
-| `tv` | `[-4.88, 4.25]` |
+| `window` | `[2.74, 1.93]` |
 
 - 坐标是 RViz Publish Point 实测标定，换场地要改这三个参数（launch 里没传，改默认值或自己 `--ros-args -p`）。
 - 目标朝向取"机器人->目标"方位角，已在 0.2m 内则保持当前朝向。
@@ -291,14 +291,14 @@ DWB `min_vel_x: 0.0` + 本节点 `min_vx: 0.0` + `behavior_plugins` 无 `backup`
 | 摇摆 | `costmap.yaml` critics | `Oscillation.scale` |
 | 避障力度 | `costmap.yaml` critics | `ObstacleFootprint.scale`(0.5)、`PathAlign/GoalAlign/PathDist/GoalDist.scale` |
 | 恢复行为转速 | `costmap.yaml` behavior_server + BT xml | `max/min_rotational_vel`、`rotational_acc_lim`、`Spin spin_dist` |
-| 语义目标点 | `goto_node.py` 参数默认值 | `front_door`、`back_door`、`tv` |
+| 语义目标点 | `goto_node.py` 参数默认值 | `front_door`、`back_door`、`window` |
 | 地图 | `map:=` 或 `localization.yaml` | `yaml_filename` |
 
 ### 当前 costmap 设计（一句话）
 
-- **全局**：`static_layer + inflation_layer`，外接圆 `robot_radius 0.39`，只用预建地图 —— 规划走"提前绕开墙"的宽路径。
+- **全局**：`static_layer + obstacle_layer(/scan) + inflation_layer`，外接圆 `robot_radius 0.39` —— 实时障碍进全局图，NavFn 规划的绿线直接绕开人/动态障碍（2026-11-26 加回）。
 - **局部**：`static_layer + obstacle_layer(/scan) + inflation_layer`，矩形 footprint —— 雷达实时障碍进膨胀，DWB 按真实轮廓精执行。
-- **动态障碍只进局部**，全局不实时避障。这是 11-18 的设计选择（加全局实时障碍会引入 DWB 梯度/抢控权那套老问题）。
+- **双层都吃 /scan**：全局管"绕行的大方向"，局部管"贴身精执行"。人走开后全局障碍靠射线清除自动消掉。
 
 ---
 
