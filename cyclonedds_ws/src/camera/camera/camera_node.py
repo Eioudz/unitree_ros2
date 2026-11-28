@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
-"""Go2 前置相机工具（笔记本本地，狗上零改动）。
-
-原理：Go2 主控在域 0 提供 DDS 视频服务（服务名 videohub）。
+"""o2 主控在域 0 提供 DDS 视频服务（服务名 videohub）
   请求 /api/videohub/request  (unitree_api/Request, api_id=1001, GetImageSample)
   应答 /api/videohub/response (unitree_api/Response, JPEG 在 binary 字段)
-用法：终端里 回车 = 截一张图；r = 开始/停止录像；q = 退出；Ctrl+D = 退出。
 """
 
 import os
@@ -46,13 +43,15 @@ class CameraSnapNode(Node):
         self.sub_response = self.create_subscription(
             Response, '/api/videohub/response', self.on_response, qos)
 
+        # 请求序号 / 待应答映射，仅这两项受锁保护
         self._seq = 0
-        self._saved = 0
-        self._lock = threading.Lock()
-        # 请求 id -> 用途（'snap' 截图 / 'video' 录像）
         self._waiting = {}
+        self._lock = threading.Lock()
 
-        self._recording = False
+        self._saved = 0
+
+        # 录像状态用 Event 表达，线程间无需锁
+        self._recording_evt = threading.Event()
         self._video_queue = None
         self._video_path = None
         self._video_frames = 0
@@ -101,12 +100,12 @@ class CameraSnapNode(Node):
         req_id = msg.header.identity.id
         with self._lock:
             kind = self._waiting.pop(req_id, None)
-        if kind is None:  # 别人请求的应答，丢弃
+        if kind is None:
             return
 
         data = bytes(msg.binary)
         if not data or data[:2] != b'\xff\xd8':
-            self.get_logger().warn(f'帧 #{req_id} 不是有效 JPEG，忽略')
+            self.get_logger().warn('忽略')
             return
 
         if kind == 'snap':
@@ -127,7 +126,7 @@ class CameraSnapNode(Node):
 
     # ---------- 录像 ----------
     def _toggle_record(self):
-        if self._recording:
+        if self._recording_evt.is_set():
             self._stop_record()
         else:
             self._start_record()
@@ -138,8 +137,7 @@ class CameraSnapNode(Node):
         self._video_queue = queue.Queue(maxsize=int(self.video_fps * 5))
         self._video_path = path
         self._video_frames = 0
-        with self._lock:
-            self._recording = True
+        self._recording_evt.set()
         self._video_thread = threading.Thread(
             target=self._video_write_loop, args=(self._video_queue, path), daemon=True)
         self._video_thread.start()
@@ -150,13 +148,13 @@ class CameraSnapNode(Node):
 
     def _video_request_loop(self):
         period = 1.0 / self.video_fps
-        while self._recording:
+        while self._recording_evt.is_set():
             self._send_request('video')
-            time.sleep(period)
+            # Event.wait 在停止时立刻返回，无需等满一个 period
+            self._recording_evt.wait(period)
 
     def _video_write_loop(self, q, path):
         writer = None
-        frames = 0
         while True:
             data = q.get()
             if data is None:
@@ -169,26 +167,27 @@ class CameraSnapNode(Node):
                 writer = cv2.VideoWriter(
                     path, cv2.VideoWriter_fourcc(*'MJPG'), self.video_fps, (w, h))
             writer.write(img)
-            frames += 1
-            self._video_frames = frames
+            self._video_frames += 1
         if writer is not None:
             writer.release()
 
     def _stop_record(self):
-        with self._lock:
-            self._recording = False
+        # 先清标志，让请求线程和写循环自然退出
+        self._recording_evt.clear()
         if self._request_thread is not None:
             self._request_thread.join(timeout=1.0)
-        if self._video_queue is not None:
-            self._video_queue.put(None)
+            self._request_thread = None
+        # 用 None 作为写线程退出信号
+        self._video_queue.put(None)
         if self._video_thread is not None:
             self._video_thread.join(timeout=5.0)
+            self._video_thread = None
         self.get_logger().info(
             f'已停止录像 {self._video_path}（{self._video_frames} 帧，'
             f'约 {self._video_frames / self.video_fps:.1f}s）')
 
     def shutdown(self):
-        if self._recording:
+        if self._recording_evt.is_set():
             self._stop_record()
 
 
