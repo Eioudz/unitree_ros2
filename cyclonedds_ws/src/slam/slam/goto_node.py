@@ -1,17 +1,6 @@
 #!/usr/bin/env python3
-"""语义导航：中文指令 -> 地图坐标 -> 闭环控制直线移动（无避障）。
-
-两种输入方式：
-1. 终端直跑（ros2 run，stdin 是终端）时直接打字：去前门 / 去后门 / 停止
-2. 话题 /goto_cmd (std_msgs/String)，launch 方式下 stdin 不通时用：
-   ros2 topic pub --once /goto_cmd std_msgs/msg/String "{data: 去前门}"
-   前门 -> (-3.61, -2.52)，后门 -> (-6.81, 3.69)（RViz Publish Point 实点标定）
-   停止/停/stop -> 立即停
-
-控制：20Hz 查 TF map->base_link_level（AMCL 提供），P 控制先转向再前进，
+"""20Hz  TF map->base_link_level（AMCL 提供）
 1008 MOVE 发布；req_id 自增（固定 0 会被 sport 服务丢弃）。
-直线路径上如有障碍物不会绕行，请人工保证通道畅通。
-前置：localization.launch.py 已启动且已完成 2D Pose Estimate 初始化。
 """
 import json
 import math
@@ -33,14 +22,11 @@ MAX_WZ = 0.6          # rad/s
 ALIGN_RAD = 0.35      # 朝向误差小于此值才前进
 TIMEOUT_S = 90.0      # 单次导航超时
 
-
 def yaw_from_quat(x, y, z, w):
     return math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
 
-
 def wrap(a):
     return (a + math.pi) % (2.0 * math.pi) - math.pi
-
 
 class GotoNode(Node):
 
