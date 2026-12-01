@@ -1,8 +1,7 @@
 """
 Go2 真机 RViz 可视化启动文件。
 
-与 go2.launch.py 的区别：
-  - 不启动默认的 joint_state_publisher（它只发布零位姿）
+要点：
   - 启动 go2_joint_state_publisher 节点：把真机 lowstate 中的 motor_state.q
     转换为 sensor_msgs/JointState，让 RViz 中机器人随真机一起动
   - 发布 radar -> utlidar_lidar 恒等 TF，配合 URDF 的 radar_joint
