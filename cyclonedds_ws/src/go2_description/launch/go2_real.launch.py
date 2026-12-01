@@ -9,6 +9,8 @@ Go2 真机 RViz 可视化启动文件。
     外参，让真机 L1 雷达点云 /utlidar/cloud 在 RViz 中正确显示
   - 发布 base_link -> base 恒等 TF，把厂商坐标系 base_link
     （/utlidar/cloud_base、/utlidar/robot_odom 的 frame_id）接入 URDF TF 树
+  - 默认同时启动 streaming_node，RViz 的 Image 面板显示狗前方实时画面；
+    另可用浏览器打开 http://<本机IP>:8080/ 看 MJPEG
 
 使用前请先 source 真机网络环境：
     source ~/unitree_ros2/setup.sh
@@ -17,6 +19,8 @@ Go2 真机 RViz 可视化启动文件。
     ros2 launch go2_description go2_real.launch.py
     # 建图时关掉本包 RViz，改用 slam 包的 RViz：
     ros2 launch go2_description go2_real.launch.py use_rviz:=false
+    # 不需要摄像头画面时：
+    ros2 launch go2_description go2_real.launch.py use_camera:=false
 """
 import os
 from ament_index_python.packages import get_package_share_directory
@@ -25,6 +29,7 @@ from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -79,13 +84,40 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration("use_rviz")),
     )
 
+    # 狗前方相机实时预览：发布 /go2/camera/image/compressed，
+    # RViz 的 Image 面板与浏览器 MJPEG(:8080) 都订阅它。
+    streaming_node = Node(
+        package="streaming",
+        executable="streaming_node",
+        name="streaming_node",
+        output="screen",
+        parameters=[{
+            "request_fps": ParameterValue(
+                LaunchConfiguration("camera_fps"), value_type=float),
+            "http_port": ParameterValue(
+                LaunchConfiguration("camera_http_port"), value_type=int),
+            "publish_raw": True,
+        }],
+        condition=IfCondition(LaunchConfiguration("use_camera")),
+    )
+
     return LaunchDescription([
         DeclareLaunchArgument(
             "use_rviz", default_value="true",
             description="是否启动本包的 RViz（建图时传 false，用 slam 包的 RViz）"),
+        DeclareLaunchArgument(
+            "use_camera", default_value="true",
+            description="是否启动 streaming_node 显示狗前方画面"),
+        DeclareLaunchArgument(
+            "camera_fps", default_value="10.0",
+            description="相机取帧频率（Hz）"),
+        DeclareLaunchArgument(
+            "camera_http_port", default_value="8080",
+            description="浏览器 MJPEG 端口"),
         robot_state_publisher,
         joint_state_publisher,
         lidar_tf,
         base_link_tf,
+        streaming_node,
         rviz_node,
     ])

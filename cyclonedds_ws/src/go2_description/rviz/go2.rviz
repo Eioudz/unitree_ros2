@@ -40,15 +40,15 @@ Visualization Manager:
       Tree:
         Tree Height: 400
     - Class: rviz_default_plugins/Image
-      Enabled: false
-      Name: Image
+      Enabled: true
+      Name: Camera
       Topic:
         Depth: 5
         Reliability Policy: Best Effort
         History Policy: Keep Last
         Durability Policy: Volatile
-        Value: /image
-      Transport Hint: raw
+        Value: /go2/camera/image
+      Normalize Range: true
     - Class: rviz_default_plugins/PointCloud2
       Enabled: true
       Name: PointCloud2
